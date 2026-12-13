@@ -232,7 +232,7 @@ class Api(
 
     /** Where the notes were (API 1.15.0, `notes:read` or `notes:all`): only a note's own place. `after` is the last page's `next`. */
     suspend fun mapPins(after: String? = null): MapPins =
-        send("GET", "v1/map/pins", query = listOfNotNull(after?.let { "after" to it }))
+        send("GET", "v1/map/pins", query = listOfNotNull("totals" to "false", after?.let { "after" to it }))
 
     /** A signed address for file `n` of a note, or its small copy. */
     suspend fun noteFile(date: String, id: String, n: Int, thumb: Boolean = false): FileAddress =

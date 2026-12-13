@@ -76,7 +76,7 @@ These are written and built; something about them couldn't be seen on the emulat
 | ✅ | Today's version, the date and the streak, from the server |
 | ✅ | Tag row: pinned, then recent, then Keep a Changelog's words, each by its name; tap to add or remove |
 | ✅ | A sticky tag on every note (touch and hold), kept by name and sent in the note's tags |
-| ✅ | Commit saves to the phone first, then sends: works offline, never sends twice |
+| ✅ | Commit saves to the phone first, then sends. OutboxTest verifies a failed save preserves the queue and attachments across relaunch |
 | ✅ | "Filed in 4.5.137." or "Unlocked: …" after a send |
 | ✅ | Waiting to send, with Fix and Discard for a refused note; a write that sends at once never shows there, one tried, refused or kept over four seconds does |
 | ✅ | Tap a note on Log to open it full screen (`NoteViewer`): all its words and files, where it came from, and Edit and Delete where this token may change it; Delete asks first. Rows on Log carry no buttons, and a source line too long for the row moves its version down whole |

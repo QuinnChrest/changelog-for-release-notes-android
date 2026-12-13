@@ -15,21 +15,29 @@ import com.yourversionnumber.changelog.kit.prepare
 class SendWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val graph = applicationContext.graph
-        // The token first, then whose writes it sends: a sign-in sets the account before the token.
-        val api = graph.api() ?: return Result.success()
-        val recipient = graph.recipient
+        val (api, recipient) = graph.delivery() ?: return Result.success()
+        return try {
+            deliver(graph, api, recipient)
+        } catch (_: com.yourversionnumber.changelog.kit.SessionEnded) {
+            // A later sign-in schedules its own worker with the same keys.
+            Result.success()
+        }
+    }
+
+    private suspend fun deliver(
+        graph: AppGraph,
+        api: com.yourversionnumber.changelog.kit.Api,
+        recipient: com.yourversionnumber.changelog.kit.OutboxRecipient,
+    ): Result {
         val report = graph.outbox.flush(
             prepare = { api.prepare(it, graph.outbox) },
             prepareAttach = { api.prepare(it, graph.outbox) },
             recipient = recipient,
         ) { api.perform(it) }
-        graph.record(report)
+        if (!graph.recordIfCurrent(api, report)) return Result.success()
         val stopped = report.stopped ?: return Result.success()
         return when {
-            stopped.signedOut -> {
-                graph.tokenLost(stopped.message)
-                Result.success()
-            }
+            stopped.signedOut -> Result.success()
             stopped.retryAfterSeconds != null -> {
                 graph.send(delaySeconds = stopped.retryAfterSeconds!!)
                 Result.success()

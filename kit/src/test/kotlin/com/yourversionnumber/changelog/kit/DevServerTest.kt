@@ -130,7 +130,7 @@ class DevServerTest {
         // The row may land a moment after the note: read again for up to two seconds.
         var row: ActivityItem? = null
         for (attempt in 1..10) {
-            row = api.activity(kinds = ActivityNotices.families, limit = 50).items.firstOrNull { it.note == receipt.note.id }
+            row = api.activity(kinds = ActivityNotices.families, limit = 50).items.firstOrNull { it.kind == "note.added" && it.note == receipt.note.id }
             if (row != null) break
             withContext(Dispatchers.IO) { Thread.sleep(200) }
         }

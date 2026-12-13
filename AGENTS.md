@@ -144,7 +144,12 @@ moved past the version the app last read (`api_version` in `/v1/me`):
 3. run `DevServerTest` against the current dev server (`git pull`, restart
    it) before anything else.
 
-It was last read against API 1.21.0 (2026-11-08). Every new field is
+Reviewed through API 1.23.0. Note creation requests `durable=true` with the
+existing queue key, keeping a retry safe beyond a week. Earlier servers ignore
+the query option. The intervening changes tighten tag access and validation,
+registration limits and receipt privacy without adding required client fields.
+
+The previous review covered API 1.21.0 (2026-11-08). Every new field is
 optional and `kit` ignores what it doesn't know, so nothing broke. 1.21.0
 made tags first-class, and the app reads and sends all of it (see Tags
 below): `tag_names` beside `tags` everywhere, a note's `tags` by name on

@@ -18,6 +18,8 @@ import java.net.URI
 import java.net.URLEncoder
 import java.util.UUID
 
+class SessionEnded : kotlinx.coroutines.CancellationException()
+
 /** What went wrong with a request, sorted by what the app should do next. */
 class ApiException(
     /** The HTTP status, or 0 when no answer came (offline, timed out). */
@@ -47,11 +49,26 @@ class Api(
     val baseUrl: String,
     private val token: String,
     val userAgent: String,
+    val current: () -> Boolean = { true },
 ) {
+    // Recheck on the caller's dispatcher, on success and failure. A late
+    // 401 belongs to the old session just as much as a successful read.
+    private suspend fun <T> request(block: suspend () -> T): T {
+        if (!current()) throw SessionEnded()
+        try {
+            return withContext(Dispatchers.IO) {
+                if (!current()) throw SessionEnded()
+                block()
+            }
+        } finally {
+            if (!current()) throw SessionEnded()
+        }
+    }
+
     suspend fun me(): Me = send("GET", "v1/me")
 
     suspend fun createNote(note: NoteRequest, idempotencyKey: String): NoteReceipt =
-        send("POST", "v1/notes", body = encode(note.copy(text = note.text?.wellFormed())), idempotencyKey = idempotencyKey)
+        send("POST", "v1/notes", query = listOf("durable" to "true"), body = encode(note.copy(text = note.text?.wellFormed())), idempotencyKey = idempotencyKey)
 
     suspend fun note(date: String, id: String): NoteDetail = send("GET", "v1/notes/$date/$id")
 
@@ -222,7 +239,7 @@ class Api(
         send("GET", "v1/notes/$date/$id/media/$n", query = if (thumb) listOf("size" to "thumb") else emptyList())
 
     /** The bytes at a signed address, with no token sent. A path is the server's own (the dev server's). */
-    suspend fun fetch(address: String, limit: Int = 16 * 1024 * 1024): ByteArray = withContext(Dispatchers.IO) {
+    suspend fun fetch(address: String, limit: Int = 16 * 1024 * 1024): ByteArray = request {
         val full = if (address.startsWith("/")) baseUrl.trimEnd('/') + address else address
         val connection = try {
             URI(full).toURL().openConnection() as HttpURLConnection
@@ -314,7 +331,7 @@ class Api(
      * memory whole. The form goes to file storage, not to Release Notes, so
      * it carries no token and no cookie.
      */
-    suspend fun postFile(file: File, name: String, form: UploadForm) = withContext(Dispatchers.IO) {
+    suspend fun postFile(file: File, name: String, form: UploadForm) = request {
         if (!file.exists()) throw ApiException(400, "file_missing", Words.say(Phrase.FileMissing))
         // S3's form is a full URL; the dev server's is a path on itself.
         val address = URI(baseUrl.trimEnd('/') + "/").resolve(form.url).toString()
@@ -435,7 +452,7 @@ class Api(
         query: List<Pair<String, String>>,
         body: String?,
         idempotencyKey: String?,
-    ): T = withContext(Dispatchers.IO) {
+    ): T = request {
         val address = buildString {
             append(baseUrl.trimEnd('/')).append('/').append(path)
             if (query.isNotEmpty()) {
@@ -470,7 +487,7 @@ class Api(
             }
             val text = connection.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
             @Suppress("UNCHECKED_CAST")
-            if (serializer == Unit.serializer()) return@withContext Unit as T
+            if (serializer == Unit.serializer()) return@request Unit as T
             try {
                 json.decodeFromString(serializer, text)
             } catch (e: Exception) {

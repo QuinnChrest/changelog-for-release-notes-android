@@ -291,14 +291,33 @@ class AppGraph(private val context: Context) {
 
     fun api(token: String, server: String = this.server) = Api(server, token, userAgent)
 
-    fun api(): Api? = tokens.read()?.let { api(it) }
+    @Volatile private var generation = 0L
 
+    @Synchronized
+    fun api(): Api? {
+        val epoch = generation
+        return tokens.read()?.let { Api(server, it, userAgent) { generation == epoch } }
+    }
+
+    // Snapshot the recipient and credential together before a worker starts.
+    @Synchronized
+    fun delivery() = api()?.let { it to recipient }
+
+    @Synchronized
+    fun recordIfCurrent(api: Api, report: FlushReport): Boolean {
+        if (!api.current()) return false
+        record(report)
+        if (report.stopped?.signedOut == true) tokenLost(report.stopped!!.message)
+        return true
+    }
+
+    @Synchronized
     fun signIn(token: String, server: String, me: Me) {
+        generation++
         // Another account than the last one (after a lost token, say): nothing the last one left here is this one's.
         val last = account ?: this.me?.account
         if (me.account != null && last != null && me.account != last) forgetAccount()
-        // The account before the token: SendWorker reads the token first, so once it sees this token it sends
-        // only this account's writes.
+        // Workers take the same lock when they pair the token with its account.
         account = me.account
         this.me = me
         this.server = server
@@ -309,7 +328,9 @@ class AppGraph(private val context: Context) {
     }
 
     /** The token stopped working: stop sending, keep the queue, ask for a new one. */
+    @Synchronized
     fun tokenLost(message: String) {
+        generation++
         tokens.clear()
         _signedIn.value = false
         _problem.value = message
@@ -318,7 +339,9 @@ class AppGraph(private val context: Context) {
     }
 
     /** Signing out keeps whatever is still waiting: it goes when this account signs in again, and is held for any other. */
+    @Synchronized
     fun signOut() {
+        generation++
         tokens.clear()
         me = null
         forgetAccount()

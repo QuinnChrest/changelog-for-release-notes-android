@@ -210,9 +210,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     suspend fun signIn(pasted: String): String? {
         val token = TokenFormat.extract(pasted) ?: return say(R.string.that_doesnt_look_like_a)
         return try {
-            val me = graph.api(token, server).me()
+            val verifiedServer = server
+            val me = graph.api(token, verifiedServer).me()
             if (graph.account != me.account || me.account == null) clearReads()
-            graph.signIn(token, server, me)
+            graph.signIn(token, verifiedServer, me)
             this.me = me
             refresh()
             null

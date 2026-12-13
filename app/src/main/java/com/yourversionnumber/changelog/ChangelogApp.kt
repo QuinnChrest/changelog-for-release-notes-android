@@ -152,7 +152,7 @@ class AppGraph(private val context: Context) {
      */
     private fun stampEarlierQueue() {
         if (prefs.getBoolean("outbox.accounts", false)) return
-        val known = if (tokens.read() != null) me?.account else null
+        val known = if (storedToken() != null) me?.account else null
         if (known != null) {
             // Unsaved, they stay held, and the next start tries again.
             if (runBlocking { runCatching { outbox.stamp(known) } }.isFailure) return
@@ -161,7 +161,9 @@ class AppGraph(private val context: Context) {
         prefs.edit().putBoolean("outbox.accounts", true).apply()
     }
 
-    private val _signedIn = MutableStateFlow(tokens.read() != null)
+    private fun storedToken() = tokens.read(server, account)
+
+    private val _signedIn = MutableStateFlow(storedToken() != null)
     val signedIn: StateFlow<Boolean> = _signedIn.asStateFlow()
 
     private val _sent = MutableStateFlow(loadSent())
@@ -289,14 +291,17 @@ class AppGraph(private val context: Context) {
 
     val userAgent: String = "Changelog/${BuildConfig.VERSION_NAME} (Android ${Build.VERSION.RELEASE})"
 
-    fun api(token: String, server: String = this.server) = Api(server, token, userAgent)
+    fun api(token: String, server: String = this.server): Api {
+        val epoch = generation
+        return Api(server, token, userAgent) { generation == epoch }
+    }
 
     @Volatile private var generation = 0L
 
     @Synchronized
     fun api(): Api? {
         val epoch = generation
-        return tokens.read()?.let { Api(server, it, userAgent) { generation == epoch } }
+        return storedToken()?.let { Api(server, it, userAgent) { generation == epoch } }
     }
 
     // Snapshot the recipient and credential together before a worker starts.
@@ -313,6 +318,8 @@ class AppGraph(private val context: Context) {
 
     @Synchronized
     fun signIn(token: String, server: String, me: Me) {
+        // Finish encryption before replacing any of the previous state.
+        tokens.write(token, server, me.account)
         generation++
         // Another account than the last one (after a lost token, say): nothing the last one left here is this one's.
         val last = account ?: this.me?.account
@@ -321,7 +328,6 @@ class AppGraph(private val context: Context) {
         account = me.account
         this.me = me
         this.server = server
-        tokens.write(token)
         _signedIn.value = true
         _problem.value = null
         send()

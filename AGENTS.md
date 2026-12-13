@@ -30,7 +30,8 @@ says how every client behaves.
 - `app/` is the Compose app: `AppGraph` (in `ChangelogApp.kt`) holds the
   shared state for the screens and for `SendWorker`; `AppModel` is the
   screens' ViewModel; `TokenStore` keeps the token sealed by an Android
-  Keystore key; `ui/` has the screens (sign-in, Log, Notes, Settings). The app's
+  Keystore key. New sign-ins authenticate the verified server and account with the ciphertext.
+  `ui/` has the screens (sign-in, Log, Notes, Settings). The app's
   words are in `res/values/strings.xml`, read with `say()` and `sayCount()`
   (in `ChangelogApp.kt`). `kit` has no Android, so its sentences (activity
   rows, notices, the daily prompt, errors, `UpcomingDraft`'s checks) are

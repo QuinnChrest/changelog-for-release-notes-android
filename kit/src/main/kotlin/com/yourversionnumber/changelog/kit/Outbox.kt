@@ -226,7 +226,13 @@ class Outbox(private val file: File?, files: File? = null, private val account: 
 
     private val mutex = Mutex()
     private val flushing = AtomicBoolean(false)
-    private val _items = MutableStateFlow(load())
+    // A newer build's queue or a temporary read failure must never look like
+    // an empty queue to the writer or the attachment sweep.
+    private var unreadable = false
+    private val _items = MutableStateFlow(runCatching { load() }.getOrElse {
+        unreadable = true
+        emptyList()
+    })
 
     val items: StateFlow<List<OutboxItem>> = _items.asStateFlow()
 
@@ -289,6 +295,7 @@ class Outbox(private val file: File?, files: File? = null, private val account: 
 
     /** Removes files no queued note holds, except `keeping` (the draft's). */
     suspend fun sweep(keeping: Set<String> = emptySet()) = mutex.withLock {
+        if (unreadable) return@withLock
         val held = _items.value.flatMap { it.files }.map { it.id }.toSet() + keeping
         filesFolder?.listFiles()?.forEach { if (it.name.substringBefore('.') !in held) it.delete() }
         Unit
@@ -300,7 +307,7 @@ class Outbox(private val file: File?, files: File? = null, private val account: 
         val dropped = _items.value.filter { it.id == id || (group != null && it.group == group) }
         val ids = dropped.map { it.id }.toSet()
         val gone = dropped.flatMap { it.files }
-        runCatching { commit(_items.value.filterNot { it.id in ids }) }
+        commit(_items.value.filterNot { it.id in ids })
         removeFiles(gone)
     }
 
@@ -376,8 +383,8 @@ class Outbox(private val file: File?, files: File? = null, private val account: 
         send: suspend (OutboxItem) -> OutboxResult,
     ): FlushReport {
         if (!flushing.compareAndSet(false, true)) return FlushReport()
+        val sent = mutableListOf<SentItem>()
         try {
-            val sent = mutableListOf<SentItem>()
             val refused = mutableListOf<OutboxItem>()
             val tried = mutableSetOf<String>()
             while (true) {
@@ -404,10 +411,10 @@ class Outbox(private val file: File?, files: File? = null, private val account: 
                         }
                     }
                     val result = send(item)
-                    sent += SentItem(item, result)
                     // Should the file not take this, it is resent after a relaunch under
                     // its own key, and the receipt answers it: still no second note.
                     update { list -> list.filterNot { it.id == item.id } }
+                    sent += SentItem(item, result)
                     removeFiles(item.files)
                 } catch (e: ApiException) {
                     // Uploads a note found gone (unused for a day, say) are made again
@@ -437,6 +444,8 @@ class Outbox(private val file: File?, files: File? = null, private val account: 
                 }
             }
             return FlushReport(sent, refused)
+        } catch (e: OutboxNotKept) {
+            return FlushReport(sent = sent, stopped = ApiException(507, "not_kept", e.message!!))
         } finally {
             flushing.set(false)
         }
@@ -453,11 +462,11 @@ class Outbox(private val file: File?, files: File? = null, private val account: 
 
     private suspend fun update(change: (List<OutboxItem>) -> List<OutboxItem>) = mutex.withLock {
         val next = change(_items.value)
-        _items.value = next
-        runCatching { save(next) }
+        commit(next)
     }
 
     private fun commit(next: List<OutboxItem>) {
+        if (unreadable) throw OutboxNotKept()
         save(next)
         _items.value = next
     }
@@ -465,7 +474,7 @@ class Outbox(private val file: File?, files: File? = null, private val account: 
     private fun load(): List<OutboxItem> {
         val f = file ?: return emptyList()
         if (!f.exists()) return emptyList()
-        return runCatching { store.decodeFromString(serializer, f.readText()) }.getOrDefault(emptyList())
+        return store.decodeFromString(serializer, f.readText())
     }
 
     private fun save(list: List<OutboxItem>) {

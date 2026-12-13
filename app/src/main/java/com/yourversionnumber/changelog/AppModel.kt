@@ -632,7 +632,13 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         graph.outbox.removeFiles(listOf(file))
     }
 
-    fun discard(id: String) = viewModelScope.launch { graph.outbox.discard(id) }
+    fun discard(id: String) = viewModelScope.launch {
+        try {
+            graph.outbox.discard(id)
+        } catch (e: OutboxNotKept) {
+            graph.report(e.message)
+        }
+    }
 
     /** Written while signed in to another account, or before this one signed in: Log asks before it goes. */
     fun isHeld(item: OutboxItem): Boolean = item.isHeld(graph.recipient)

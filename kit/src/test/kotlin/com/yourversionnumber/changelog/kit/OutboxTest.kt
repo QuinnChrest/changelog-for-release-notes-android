@@ -23,6 +23,46 @@ class OutboxTest {
     private fun receipt(id: String) = OutboxResult.Filed(NoteReceipt(NoteRef(id, "2026-10-29", "0.0.0", "r1")))
 
     @Test
+    fun failedQueueWritesKeepTheItemAndItsBytes() = runTest {
+        val root = folder()
+        try {
+            val file = File(root, "queue")
+            val box = Outbox(file)
+            val photo = QueuedFile(type = "image/jpeg", name = "a.jpg", size = 3)
+            box.keep(byteArrayOf(1, 2, 3).inputStream(), photo)
+            val item = box.enqueueNote("one", files = listOf(photo))
+            val blocked = File(root, "queue.tmp")
+            assertTrue(blocked.mkdir())
+            kotlin.test.assertFailsWith<OutboxNotKept> { box.discard(item.id) }
+            assertEquals(507, box.flush { receipt(it.id) }.stopped?.status)
+            assertEquals(listOf(item), box.items.value)
+            assertEquals(listOf(item), Outbox(file).items.value)
+            assertTrue(box.fileFor(photo)!!.exists())
+            assertTrue(blocked.delete())
+            box.discard(item.id)
+            assertFalse(box.fileFor(photo)!!.exists())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun unreadableQueueIsNeverOverwrittenOrSwept() = runTest {
+        val root = folder()
+        try {
+            val file = File(root, "queue").apply { writeText("future format") }
+            val box = Outbox(file)
+            val kept = File(box.filesFolder!!.apply { mkdirs() }, "a.jpg").apply { writeText("bytes") }
+            box.sweep()
+            kotlin.test.assertFailsWith<OutboxNotKept> { box.enqueueNote("another") }
+            assertEquals("future format", file.readText())
+            assertTrue(kept.exists())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun keepsWhatIsQueuedAcrossARelaunch() = runTest {
         val file = File(folder(), "outbox.json")
         val typed = OffsetDateTime.of(2026, 10, 28, 23, 58, 40, 123, ZoneOffset.ofHours(-5))

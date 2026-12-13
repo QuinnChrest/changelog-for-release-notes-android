@@ -30,7 +30,8 @@ says how every client behaves.
 - `app/` is the Compose app: `AppGraph` (in `ChangelogApp.kt`) holds the
   shared state for the screens and for `SendWorker`; `AppModel` is the
   screens' ViewModel; `TokenStore` keeps the token sealed by an Android
-  Keystore key; `ui/` has the screens (sign-in, Log, Notes, Settings). The app's
+  Keystore key. New sign-ins authenticate the verified server and account with the ciphertext.
+  `ui/` has the screens (sign-in, Log, Notes, Settings). The app's
   words are in `res/values/strings.xml`, read with `say()` and `sayCount()`
   (in `ChangelogApp.kt`). `kit` has no Android, so its sentences (activity
   rows, notices, the daily prompt, errors, `UpcomingDraft`'s checks) are
@@ -144,7 +145,12 @@ moved past the version the app last read (`api_version` in `/v1/me`):
 3. run `DevServerTest` against the current dev server (`git pull`, restart
    it) before anything else.
 
-It was last read against API 1.21.0 (2026-11-08). Every new field is
+Reviewed through API 1.23.0. The map requests `totals=false` as it uses only pins. Note creation requests `durable=true` with the
+existing queue key, keeping a retry safe beyond a week. Earlier servers ignore
+the query option. The intervening changes tighten tag access and validation,
+registration limits and receipt privacy without adding required client fields.
+
+The previous review covered API 1.21.0 (2026-11-08). Every new field is
 optional and `kit` ignores what it doesn't know, so nothing broke. 1.21.0
 made tags first-class, and the app reads and sends all of it (see Tags
 below): `tag_names` beside `tags` everywhere, a note's `tags` by name on

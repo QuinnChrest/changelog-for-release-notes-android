@@ -46,6 +46,22 @@ class ApiTest {
         server.start()
     }
 
+    @Test
+    fun anEndedSessionCannotPublishSuccessOrUnauthorized() = runTest {
+        for (status in listOf(200, 401)) {
+            val active = java.util.concurrent.atomic.AtomicBoolean(true)
+            val client = Api(api.baseUrl, token, "test", active::get)
+            answer = {
+                active.set(false)
+                status to "{}"
+            }
+            assertFailsWith<SessionEnded> { client.revokeToken() }
+            val calls = seen.size
+            assertFailsWith<SessionEnded> { client.me() }
+            assertEquals(calls, seen.size)
+        }
+    }
+
     @AfterTest
     fun stop() = server.stop(0)
 
@@ -60,6 +76,7 @@ class ApiTest {
         val request = seen.single()
         assertEquals("POST", request.requestMethod)
         assertEquals("/v1/notes", request.requestURI.path)
+        assertEquals("durable=true", request.requestURI.query)
         assertEquals("Bearer $token", request.requestHeaders.getFirst("Authorization"))
         assertEquals("key-1", request.requestHeaders.getFirst("Idempotency-Key"))
         assertTrue(request.requestHeaders.getFirst("User-Agent").startsWith("Changelog/"))

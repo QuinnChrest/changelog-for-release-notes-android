@@ -314,7 +314,7 @@ data class MapPin(
 
 /** `GET /v1/map/pins`: oldest first; `next` is the `after` of the next page. */
 @Serializable
-data class MapPins(val notes: Int = 0, val pins: List<MapPin> = emptyList(), val next: String? = null)
+data class MapPins(val notes: Int? = null, val pins: List<MapPin> = emptyList(), val next: String? = null)
 
 /** Notes at one place on the map, newest first: a place written from often is one pin. */
 data class NotePin(val notes: List<MapPin>) {

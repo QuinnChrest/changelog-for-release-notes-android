@@ -152,7 +152,7 @@ class AppGraph(private val context: Context) {
      */
     private fun stampEarlierQueue() {
         if (prefs.getBoolean("outbox.accounts", false)) return
-        val known = if (tokens.read() != null) me?.account else null
+        val known = if (storedToken() != null) me?.account else null
         if (known != null) {
             // Unsaved, they stay held, and the next start tries again.
             if (runBlocking { runCatching { outbox.stamp(known) } }.isFailure) return
@@ -161,7 +161,9 @@ class AppGraph(private val context: Context) {
         prefs.edit().putBoolean("outbox.accounts", true).apply()
     }
 
-    private val _signedIn = MutableStateFlow(tokens.read() != null)
+    private fun storedToken() = tokens.read(server, account)
+
+    private val _signedIn = MutableStateFlow(storedToken() != null)
     val signedIn: StateFlow<Boolean> = _signedIn.asStateFlow()
 
     private val _sent = MutableStateFlow(loadSent())
@@ -289,27 +291,52 @@ class AppGraph(private val context: Context) {
 
     val userAgent: String = "Changelog/${BuildConfig.VERSION_NAME} (Android ${Build.VERSION.RELEASE})"
 
-    fun api(token: String, server: String = this.server) = Api(server, token, userAgent)
+    fun api(token: String, server: String = this.server): Api {
+        val epoch = generation
+        return Api(server, token, userAgent) { generation == epoch }
+    }
 
-    fun api(): Api? = tokens.read()?.let { api(it) }
+    @Volatile private var generation = 0L
 
+    @Synchronized
+    fun api(): Api? {
+        val epoch = generation
+        return storedToken()?.let { Api(server, it, userAgent) { generation == epoch } }
+    }
+
+    // Snapshot the recipient and credential together before a worker starts.
+    @Synchronized
+    fun delivery() = api()?.let { it to recipient }
+
+    @Synchronized
+    fun recordIfCurrent(api: Api, report: FlushReport): Boolean {
+        if (!api.current()) return false
+        record(report)
+        if (report.stopped?.signedOut == true) tokenLost(report.stopped!!.message)
+        return true
+    }
+
+    @Synchronized
     fun signIn(token: String, server: String, me: Me) {
+        // Finish encryption before replacing any of the previous state.
+        tokens.write(token, server, me.account)
+        generation++
         // Another account than the last one (after a lost token, say): nothing the last one left here is this one's.
         val last = account ?: this.me?.account
         if (me.account != null && last != null && me.account != last) forgetAccount()
-        // The account before the token: SendWorker reads the token first, so once it sees this token it sends
-        // only this account's writes.
+        // Workers take the same lock when they pair the token with its account.
         account = me.account
         this.me = me
         this.server = server
-        tokens.write(token)
         _signedIn.value = true
         _problem.value = null
         send()
     }
 
     /** The token stopped working: stop sending, keep the queue, ask for a new one. */
+    @Synchronized
     fun tokenLost(message: String) {
+        generation++
         tokens.clear()
         _signedIn.value = false
         _problem.value = message
@@ -318,7 +345,9 @@ class AppGraph(private val context: Context) {
     }
 
     /** Signing out keeps whatever is still waiting: it goes when this account signs in again, and is held for any other. */
+    @Synchronized
     fun signOut() {
+        generation++
         tokens.clear()
         me = null
         forgetAccount()

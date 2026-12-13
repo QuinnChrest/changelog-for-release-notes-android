@@ -210,8 +210,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     suspend fun signIn(pasted: String): String? {
         val token = TokenFormat.extract(pasted) ?: return say(R.string.that_doesnt_look_like_a)
         return try {
-            val me = graph.api(token, server).me()
-            graph.signIn(token, server, me)
+            val verifiedServer = server
+            val me = graph.api(token, verifiedServer).me()
+            if (graph.account != me.account || me.account == null) clearReads()
+            graph.signIn(token, verifiedServer, me)
             this.me = me
             refresh()
             null
@@ -1261,8 +1263,17 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     /** Signs out; with `revoke`, the token ends on the server too. Waiting notes stay. */
     fun signOut(revoke: Boolean) = viewModelScope.launch {
-        if (revoke) runCatching { graph.api()?.revokeToken() }
+        val ending = graph.api()
+        if (revoke) runCatching { ending?.revokeToken() }
+        if (ending?.current?.invoke() == false) return@launch
         graph.signOut()
+        clearReads()
+    }
+
+    private fun clearReads() {
+        dayJob?.cancel()
+        dayNext = null
+        upcoming = null
         me = null
         dayNotes = null
         dayRead = null
